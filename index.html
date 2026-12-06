@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f6feb">
+<title>PC로 사진 보내기</title>
+<style>
+body{margin:0;font-family:-apple-system,"Malgun Gothic",sans-serif;background:#f4f6fa;color:#1d2433;text-align:center}
+header{background:#1f6feb;color:#fff;padding:22px 16px}
+header h1{margin:0;font-size:21px}
+main{padding:22px 18px;max-width:480px;margin:auto}
+#msg{font-size:17px;margin:18px 0;line-height:1.6}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:18px;font-size:18px;font-weight:600;background:#1f6feb;color:#fff;margin-top:14px}
+.box{background:#fff;border-radius:14px;padding:16px;text-align:left;line-height:1.8;font-size:15px;margin-top:8px}
+.small{font-size:13px;color:#778;margin-top:18px}
+</style></head><body>
+<header><h1>📷 PC로 사진 보내기</h1></header>
+<main>
+<div id="setup" hidden>
+  <div class="box"><b>① 지금 이 화면을 홈 화면에 추가하세요</b><br>
+  안드로이드: 오른쪽 위 ⋮ → <b>홈 화면에 추가</b><br>
+  아이폰: 아래 공유 버튼 → <b>홈 화면에 추가</b><br><br>
+  <b>② 다음부터는 홈 화면 아이콘만 누르면</b><br>PC 주소가 바뀌어도 알아서 찾아갑니다.</div>
+  <button class="btn" onclick="go()">지금 바로 열기</button>
+</div>
+<div id="msg"></div>
+<div class="small">사무실 Wi-Fi에 연결돼 있어야 합니다.</div>
+</main>
+<script>
+const OWNER='wp98083', REPO='pc-photo';
+const h=new URLSearchParams(location.hash.slice(1));
+let key=h.get('k')||localStorage.getItem('pcphoto_k')||'';
+if(h.get('k'))localStorage.setItem('pcphoto_k',h.get('k'));
+const msg=t=>document.getElementById('msg').innerHTML=t;
+
+async function where(){
+  // 1) 깃허브 API (바로 반영)  2) 페이지에 있는 ip.json (1~10분 늦을 수 있음)
+  try{
+    const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/ip.json?t=${Date.now()}`,{cache:'no-store'});
+    if(r.ok){const j=await r.json();return JSON.parse(atob(j.content.replace(/\n/g,'')))}
+  }catch(e){}
+  const r=await fetch('ip.json?t='+Date.now(),{cache:'no-store'});
+  return r.json();
+}
+async function go(){
+  if(!key){msg('⚠️ 연결 비밀번호가 없어요.<br>PC에서 <b>사진받기 실행.bat</b>을 눌러 QR을 다시 찍어 주세요.');return}
+  msg('PC 찾는 중…');
+  try{
+    const p=await where();
+    localStorage.setItem('pcphoto_last',JSON.stringify(p));
+    location.replace(`http://${p.ip}:${p.port}/?k=${encodeURIComponent(key)}`);
+  }catch(e){
+    const last=JSON.parse(localStorage.getItem('pcphoto_last')||'null');
+    if(last){location.replace(`http://${last.ip}:${last.port}/?k=${encodeURIComponent(key)}`);return}
+    msg('❌ PC 주소를 못 찾았어요. 인터넷 연결을 확인해 주세요.');
+  }
+}
+if(h.get('setup')){
+  // QR로 처음 들어옴 → 주소에서 setup 표시를 지운 뒤 홈 화면 추가 안내
+  history.replaceState(null,'',location.pathname+'#k='+encodeURIComponent(key));
+  document.getElementById('setup').hidden=false;
+}else{
+  go();
+}
+</script>
+</body></html>
