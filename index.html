@@ -100,26 +100,58 @@ function draw(){
 }
 function b64(buf){const u=new Uint8Array(buf);let s="";for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 function safe(n){return (n||"photo.jpg").replace(/[\\/:*?"<>|#%&{}$!'@+`=\s]+/g,"_").slice(-120)}
-async function up(o){
-  const id=new Date().toISOString().replace(/\D/g,"").slice(0,14)+"_"+Math.random().toString(36).slice(2,7);
-  const path=`inbox/${id}__${encodeURIComponent(safe(o.f.name))}`;
+// 빠른 전송: 사진 내용(blob)을 3장씩 동시에 올리고 → 마지막에 한 번에 묶어서 inbox에 넣음
+const G=`https://api.github.com/repos/${OWNER}/${REPO}/git`;
+async function git(method,path,body){
+  const r=await fetch(G+path,{method,headers:{"Authorization":"Bearer "+TOKEN,"Accept":"application/vnd.github+json"},
+    body:body?JSON.stringify(body):undefined,cache:"no-store"});
+  if(!r.ok){const e=new Error("git "+r.status);e.status=r.status;throw e}
+  return r.json();
+}
+async function blob(o){
   const content=b64(await o.f.arrayBuffer());
-  for(let i=0;i<4;i++){
-    try{
-      const r=await api("PUT",path,{message:"phone",content});
-      if(r.ok)return "ok";
-      if(r.status==401||r.status==403)return "err";
-    }catch(e){}
-    await new Promise(z=>setTimeout(z,1500*(i+1)));   // 동시에 PC가 정리 중이면 잠깐 뒤 다시
+  for(let i=0;i<3;i++){
+    try{const j=await git("POST","/blobs",{content,encoding:"base64"});return j.sha}
+    catch(e){if(e.status==401||e.status==403)throw e;await new Promise(z=>setTimeout(z,1000*(i+1)))}
   }
-  return "err";
+  throw new Error("blob");
+}
+async function commitAll(list){
+  for(let i=0;i<6;i++){
+    try{
+      const ref=await git("GET","/ref/heads/main?t="+Date.now());
+      const head=ref.object.sha;
+      const c=await git("GET","/commits/"+head);
+      const tree=await git("POST","/trees",{base_tree:c.tree.sha,tree:list.map(o=>({path:o.path,mode:"100644",type:"blob",sha:o.sha}))});
+      const nc=await git("POST","/commits",{message:"phone",tree:tree.sha,parents:[head]});
+      await git("PATCH","/refs/heads/main",{sha:nc.sha});
+      return true;
+    }catch(e){if(e.status==401||e.status==403)return false;await new Promise(z=>setTimeout(z,500+Math.random()*1000))}
+  }
+  return false;
 }
 $("send").onclick=async()=>{
   const todo=files.filter(o=>o.st=="wait"||o.st=="err");
   if(!todo.length)return;
-  busy=true;$("bar").style.display="block";$("msg").textContent="";
+  busy=true;$("bar").style.display="block";$("msg").textContent="올리는 중…";
   let done=0;$("barin").style.width="0";
-  for(const o of todo){o.st="ing";draw();o.st=await up(o);done++;$("barin").style.width=(done/todo.length*100)+"%";draw()}
+  const stamp=new Date(Date.now()+9*3600e3).toISOString().replace(/\D/g,"").slice(0,14);
+  todo.forEach((o,i)=>{o.st="ing";o.path=`inbox/${stamp}_${i}_${Math.random().toString(36).slice(2,6)}__${encodeURIComponent(safe(o.f.name))}`});
+  draw();
+  let q=[...todo];
+  async function worker(){
+    while(q.length){const o=q.shift();
+      try{o.sha=await blob(o)}catch(e){o.st="err";o.sha=null}
+      done++;$("barin").style.width=(done/todo.length*90)+"%";draw()}
+  }
+  await Promise.all([worker(),worker(),worker()]);
+  const ready=todo.filter(o=>o.sha);
+  if(ready.length){
+    $("msg").textContent="마무리 중…";
+    const ok=await commitAll(ready);
+    ready.forEach(o=>o.st=ok?"ok":"err");
+  }
+  $("barin").style.width="100%";
   busy=false;
   const ok=todo.filter(o=>o.st=="ok").length,err=todo.length-ok;
   $("msg").textContent=err?`⚠️ ${ok}개 보냄, ${err}개 실패`:`✅ ${ok}개 보냄`;
