@@ -1,66 +1,128 @@
 <!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1f6feb">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
 <title>PC로 사진 보내기</title>
 <style>
-body{margin:0;font-family:-apple-system,"Malgun Gothic",sans-serif;background:#f4f6fa;color:#1d2433;text-align:center}
-header{background:#1f6feb;color:#fff;padding:22px 16px}
-header h1{margin:0;font-size:21px}
-main{padding:22px 18px;max-width:480px;margin:auto}
-#msg{font-size:17px;margin:18px 0;line-height:1.6}
-.btn{display:block;width:100%;border:0;border-radius:14px;padding:18px;font-size:18px;font-weight:600;background:#1f6feb;color:#fff;margin-top:14px}
-.box{background:#fff;border-radius:14px;padding:16px;text-align:left;line-height:1.8;font-size:15px;margin-top:8px}
-.small{font-size:13px;color:#778;margin-top:18px}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Malgun Gothic",sans-serif;background:#f4f6fa;color:#1d2433}
+header{background:#1f6feb;color:#fff;padding:18px 20px 16px}
+header h1{margin:0;font-size:20px}
+#conn{font-size:13px;opacity:.92;margin-top:4px}
+main{padding:16px;max-width:560px;margin:auto}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:18px;font-size:18px;font-weight:600;margin-bottom:12px}
+.pick{background:#fff;color:#1f6feb;border:2px solid #1f6feb}
+.cam{background:#fff;color:#444;border:2px solid #ccd}
+.send{background:#1f6feb;color:#fff}
+.send:disabled{background:#9db8e8}
+#info{text-align:center;color:#556;margin:6px 0 14px;font-size:15px}
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:14px}
+#grid div{position:relative;aspect-ratio:1;background:#dde;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:28px}
+#grid img{width:100%;height:100%;object-fit:cover}
+#grid span{position:absolute;inset:auto 0 0 0;font-size:11px;text-align:center;background:#0008;color:#fff;padding:2px}
+#grid .ok span{background:#1a7f37cc}
+#grid .err span{background:#cf222ecc}
+.bar{height:10px;background:#dde;border-radius:6px;overflow:hidden;margin-bottom:8px;display:none}
+.bar i{display:block;height:100%;width:0;background:#1f6feb;transition:width .2s}
+#msg{text-align:center;font-size:16px;font-weight:600;min-height:24px;line-height:1.5}
+#wait{text-align:center;font-size:14px;color:#556;margin-top:8px}
+.tip{font-size:13px;color:#778;margin-top:22px;line-height:1.6}
 </style></head><body>
-<header><h1>📷 PC로 사진 보내기</h1></header>
+<header><h1>📷 PC로 사진 보내기</h1><div id="conn">확인 중…</div></header>
 <main>
-<div id="setup" hidden>
-  <div class="box"><b>① 지금 이 화면을 홈 화면에 추가하세요</b><br>
-  안드로이드: 오른쪽 위 ⋮ → <b>홈 화면에 추가</b><br>
-  아이폰: 아래 공유 버튼 → <b>홈 화면에 추가</b><br><br>
-  <b>② 다음부터는 홈 화면 아이콘만 누르면</b><br>PC 주소가 바뀌어도 알아서 찾아갑니다.</div>
-  <button class="btn" onclick="go()">지금 바로 열기</button>
-</div>
+<input id="f1" type="file" accept="image/*,video/*" multiple hidden>
+<input id="f2" type="file" accept="image/*" capture="environment" hidden>
+<button class="btn pick" onclick="f1.click()">🖼️ 사진 고르기 (여러 장)</button>
+<button class="btn cam" onclick="f2.click()">📸 바로 찍기</button>
+<div id="info">고른 사진 없음</div>
+<div id="grid"></div>
+<div class="bar" id="bar"><i id="barin"></i></div>
+<button class="btn send" id="send" disabled>PC로 보내기</button>
 <div id="msg"></div>
-<div class="small">사무실 Wi-Fi에 연결돼 있어야 합니다.</div>
+<div id="wait"></div>
+<div class="tip">• Wi-Fi 없어도 됩니다 (LTE 가능).<br>
+• PC가 꺼져 있어도 보내 두면, PC 켤 때 자동으로 받습니다.<br>
+• 원본 화질 그대로 PC <b>[받은 사진\날짜]</b> 폴더에 저장됩니다.<br>
+• 한 파일 50MB까지 (긴 동영상은 안 됨).</div>
 </main>
 <script>
-const OWNER='wp98083', REPO='pc-photo';
-const h=new URLSearchParams(location.hash.slice(1));
-let key=h.get('k')||localStorage.getItem('pcphoto_k')||'';
-if(h.get('k'))localStorage.setItem('pcphoto_k',h.get('k'));
-const msg=t=>document.getElementById('msg').innerHTML=t;
-
-async function where(){
-  // 1) 깃허브 API (바로 반영)  2) 페이지에 있는 ip.json (1~10분 늦을 수 있음)
-  try{
-    const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/ip.json?t=${Date.now()}`,{cache:'no-store'});
-    if(r.ok){const j=await r.json();return JSON.parse(atob(j.content.replace(/\n/g,'')))}
-  }catch(e){}
-  const r=await fetch('ip.json?t='+Date.now(),{cache:'no-store'});
-  return r.json();
+const OWNER="wp98083", REPO="pc-photo-data", MAX=50*1024*1024;
+const $=id=>document.getElementById(id);
+let TOKEN="";
+(function(){
+  const m=location.hash.match(/t=([^&]+)/);
+  if(m){try{localStorage.setItem("pcp_token",decodeURIComponent(m[1]))}catch(e){}
+    history.replaceState(null,"",location.pathname)}
+  try{TOKEN=localStorage.getItem("pcp_token")||""}catch(e){}
+})();
+async function api(method,path,body){
+  const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${path}`+(method==="GET"?`?t=${Date.now()}`:""),{
+    method,headers:{"Authorization":"Bearer "+TOKEN,"Accept":"application/vnd.github+json"},
+    body:body?JSON.stringify(body):undefined,cache:"no-store"});
+  return r;
 }
-async function go(){
-  if(!key){msg('⚠️ 연결 비밀번호가 없어요.<br>PC에서 <b>사진받기 실행.bat</b>을 눌러 QR을 다시 찍어 주세요.');return}
-  msg('PC 찾는 중…');
+async function check(){
+  if(!TOKEN){$("conn").textContent="⚠️ PC의 'QR 보기.bat' QR을 찍어서 열어 주세요";return false}
   try{
-    const p=await where();
-    localStorage.setItem('pcphoto_last',JSON.stringify(p));
-    location.replace(`http://${p.ip}:${p.port}/?k=${encodeURIComponent(key)}`);
-  }catch(e){
-    const last=JSON.parse(localStorage.getItem('pcphoto_last')||'null');
-    if(last){location.replace(`http://${last.ip}:${last.port}/?k=${encodeURIComponent(key)}`);return}
-    msg('❌ PC 주소를 못 찾았어요. 인터넷 연결을 확인해 주세요.');
+    const r=await api("GET","inbox");
+    if(r.status==401||r.status==403){$("conn").textContent="⚠️ 연결 비밀번호가 맞지 않아요. PC에서 QR을 다시 찍어 주세요";return false}
+    $("conn").textContent="✅ 준비됨";
+    const list=r.ok?await r.json():[];
+    const n=Array.isArray(list)?list.filter(x=>x.name!==".keep").length:0;
+    $("wait").textContent=n?`⏳ PC가 아직 안 받은 사진 ${n}장 (PC 켜지면 자동으로 받음)`:"";
+    return true;
+  }catch(e){$("conn").textContent="❌ 인터넷 연결을 확인해 주세요";return false}
+}
+check();
+let files=[],busy=false;
+function add(list){for(const f of list)files.push({f,st:f.size>MAX?"big":"wait"});draw()}
+$("f1").onchange=e=>{add(e.target.files);e.target.value=""};
+$("f2").onchange=e=>{add(e.target.files);e.target.value=""};
+function draw(){
+  const g=$("grid");g.innerHTML="";
+  files.forEach(o=>{
+    const d=document.createElement("div");d.className=o.st=="same"?"ok":o.st=="big"?"err":o.st;
+    if(o.f.type.startsWith("image/")){const im=document.createElement("img");if(!o.url)o.url=URL.createObjectURL(o.f);im.src=o.url;d.appendChild(im)}
+    else d.append("🎬");
+    const s=document.createElement("span");
+    s.textContent={wait:"대기",ing:"보내는 중",ok:"보냄",err:"실패",big:"50MB 넘음"}[o.st];
+    d.appendChild(s);g.appendChild(d);
+  });
+  const left=files.filter(o=>o.st=="wait"||o.st=="err").length;
+  $("info").textContent=files.length?`${files.length}개 선택 · 보낼 것 ${left}개`:"고른 사진 없음";
+  $("send").disabled=!left||busy;
+  $("send").textContent=files.some(o=>o.st=="err")&&!files.some(o=>o.st=="wait")?"실패한 것 다시 보내기":"PC로 보내기";
+}
+function b64(buf){const u=new Uint8Array(buf);let s="";for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
+function safe(n){return (n||"photo.jpg").replace(/[\\/:*?"<>|#%&{}$!'@+`=\s]+/g,"_").slice(-120)}
+async function up(o){
+  const id=new Date().toISOString().replace(/\D/g,"").slice(0,14)+"_"+Math.random().toString(36).slice(2,7);
+  const path=`inbox/${id}__${encodeURIComponent(safe(o.f.name))}`;
+  const content=b64(await o.f.arrayBuffer());
+  for(let i=0;i<4;i++){
+    try{
+      const r=await api("PUT",path,{message:"phone",content});
+      if(r.ok)return "ok";
+      if(r.status==401||r.status==403)return "err";
+    }catch(e){}
+    await new Promise(z=>setTimeout(z,1500*(i+1)));   // 동시에 PC가 정리 중이면 잠깐 뒤 다시
   }
+  return "err";
 }
-if(h.get('setup')){
-  // QR로 처음 들어옴 → 주소에서 setup 표시를 지운 뒤 홈 화면 추가 안내
-  history.replaceState(null,'',location.pathname+'#k='+encodeURIComponent(key));
-  document.getElementById('setup').hidden=false;
-}else{
-  go();
-}
-</script>
-</body></html>
+$("send").onclick=async()=>{
+  const todo=files.filter(o=>o.st=="wait"||o.st=="err");
+  if(!todo.length)return;
+  busy=true;$("bar").style.display="block";$("msg").textContent="";
+  let done=0;$("barin").style.width="0";
+  for(const o of todo){o.st="ing";draw();o.st=await up(o);done++;$("barin").style.width=(done/todo.length*100)+"%";draw()}
+  busy=false;
+  const ok=todo.filter(o=>o.st=="ok").length,err=todo.length-ok;
+  $("msg").textContent=err?`⚠️ ${ok}개 보냄, ${err}개 실패`:`✅ ${ok}개 보냄`;
+  draw();check();
+};
+</script></body></html>
